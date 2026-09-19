@@ -33,6 +33,9 @@ Usage:
   run.py MUSIC_DIR --from webmatch    # resume partway through
   run.py MUSIC_DIR -j 8
   run.py MUSIC_DIR --rounds 4     # repeat until a pass learns nothing
+  run.py MUSIC_DIR --no-trim --keep-duplicates    # write no audio edits
+  run.py MUSIC_DIR --name-template "{source}"     # do not rename anything
+  run.py MUSIC_DIR --giveback lrclib              # publish the timed sheets
 """
 import argparse
 import os
@@ -130,6 +133,37 @@ def without(phases, names):
     return out
 
 
+def write_tags_flags(args):
+    """-> the argv write_tags gets, from the opt-outs that were asked for.
+
+    One place, because write_tags is the only stage that writes audio and a
+    flag that reaches it from two places is a flag that will disagree with
+    itself. Everything here defaults to what run.py did before these existed.
+
+    --prune is the one that is on unless refused, and it has to be: output/_all
+    is a rebuild, not an accumulation. Without it a file whose source has since
+    become a duplicate loser stays in the output forever, which is how the
+    library grew a second copy of 59 songs the moment the re-downloads won
+    their groups. It will not delete the only copy of anything, see
+    write_tags.py.
+    """
+    argv = []
+    if not args.no_prune:
+        argv.append("--prune")
+    if args.name_template:
+        argv += ["--name-template", args.name_template]
+    for flag, on in (("--no-loudness", args.no_loudness),
+                     ("--no-bpm-in-title", args.no_bpm_in_filename),
+                     ("--keep-duplicates", args.keep_duplicates),
+                     ("--no-trim", args.no_trim),
+                     ("--no-cut-intros", args.no_cut_intros),
+                     ("--no-lrc", args.no_lrc),
+                     ("--flat", args.flat)):
+        if on:
+            argv.append(flag)
+    return argv
+
+
 def cache_state():
     """-> {cache name: number of entries}, for the caches that hold facts.
 
@@ -193,6 +227,58 @@ def main():
                          "pass that would have used them. The waveform stages "
                          "run once whatever this says")
     ap.add_argument("-j", "--workers", type=int)
+    # Passed straight to review, which runs five times in a pass. The web app
+    # sets it because a spreadsheet on disk is stale input once the browser is
+    # where answers are given.
+    ap.add_argument("--no-sheets", action="store_true",
+                    help="do not write or read review/*.ods")
+
+    # write_tags flags, reachable from here so the options panel in the web app
+    # can be an honest inventory. Every one of these is an opt-out: run.py's
+    # defaults are what run.py already did, so a plain CLI run is unchanged by
+    # their existence. The UI has its own defaults and sets these to reach
+    # them, which is the same split --no-sheets uses.
+    wt = ap.add_argument_group("what write_tags does")
+    wt.add_argument("--name-template", metavar="TEMPLATE",
+                    help="how output files are named. {source} keeps the name "
+                         "the source file already had; see write_tags.py for "
+                         "the rest of the placeholders")
+    wt.add_argument("--no-bpm-in-filename", action="store_true",
+                    help="BAM BAM [144 BPM].mp3 becomes BAM BAM.mp3. The tag "
+                         "is written either way; this is the copy of it that "
+                         "players with no BPM field can show")
+    wt.add_argument("--no-prune", action="store_true",
+                    help="keep output files this run did not write. They are "
+                         "leftovers from an earlier build, so this grows a "
+                         "second copy of anything since renamed or deduped")
+    wt.add_argument("--keep-duplicates", action="store_true",
+                    help="write every copy of a song, not only the one dedupe "
+                         "judged better")
+    wt.add_argument("--no-loudness", action="store_true",
+                    help="write no ReplayGain or LUFS tags. Any the source "
+                         "carried are still removed, so the file ends with "
+                         "none rather than with somebody else's")
+    wt.add_argument("--no-trim", action="store_true",
+                    help="do not cut measured silence off either end")
+    wt.add_argument("--no-cut-intros", action="store_true",
+                    help="do not cut label bumpers, even the ones you "
+                         "confirmed by ear")
+    wt.add_argument("--no-lrc", action="store_true",
+                    help="do not write .lrc sidecars. Samsung Music reads "
+                         "only these, so it loses lyrics entirely")
+    wt.add_argument("--flat", action="store_true",
+                    help="one output directory instead of mirroring the "
+                         "source folder layout")
+
+    # Not a write_tags flag and not a default anywhere: this is the only thing
+    # in the pipeline that sends data to other people, so it runs when it is
+    # named and never otherwise. giveback.py needs --submit as well, which is
+    # supplied here because naming a destination is already the decision.
+    ap.add_argument("--giveback", nargs="+", metavar="WHERE",
+                    choices=["acoustid", "lrclib"],
+                    help="publish what this library learned: acoustid "
+                         "(fingerprint to recording links), lrclib (timed "
+                         "lyric sheets nobody had). Auto-accepted rows only")
     args = ap.parse_args()
 
     if not args.root:
@@ -221,7 +307,7 @@ def main():
     # where a chain is a list of stages run in order. Phases run one after
     # another; the boundary between two phases is a barrier.
 
-    review = stage("review")
+    review = stage("review", *(["--no-sheets"] if args.no_sheets else []))
 
     phases = [
         # Everything downstream needs a fingerprint, including dedupe.
@@ -233,7 +319,18 @@ def main():
         # measured, it held 319 entries for files no longer in the library and
         # missed 5 that carry usable tags, whose embedded artist and title
         # were therefore never consulted. Tag reads only, so it costs seconds.
-        ("serial", [stage("tagseed", *args.root)]),
+        # Both of these are cheap prep that feeds a later stage, and both were
+        # missing from here for the same reason: nothing breaks when a stage is
+        # left out of the plan, the cache simply stops changing and no error
+        # says so.
+        #
+        # intros groups files by a shared opening so `5 - shared intros.ods`
+        # has rows to answer. Without it that sheet is empty for anyone who
+        # does not know to run the stage by hand, so a bumper you would have
+        # confirmed by ear is never offered and never cut. Measured: 9 clusters
+        # across 106 files in 15s. It cuts nothing by itself; write_tags reads
+        # `intros.cuts()`, which returns nothing until you have answered.
+        ("serial", [stage("tagseed", *args.root), stage("intros")]),
 
         ("parallel", [
             [stage("identify", *jflag), stage("textsearch")],
@@ -302,13 +399,20 @@ def main():
                     stage("yt_links", "--apply")]),
 
         # The only stage that writes audio, and it writes copies.
-        # --prune because output/_all is a rebuild, not an accumulation: without
-        # it, a file whose source has since become a duplicate loser stays in
-        # the output forever and the library grows a second copy of the song.
-        # It will not delete the only copy of anything -- see write_tags.py.
-        ("serial", [stage("write_tags", "--prune"), stage("export"),
+        ("serial", [stage("write_tags", *write_tags_flags(args)),
+                    stage("export"),
                     stage("verify", os.path.join(HERE, "output", "_all"))]),
     ]
+
+    # Last, and its own phase. It reads the caches rather than the output, so
+    # it does not need write_tags to have run; putting it after everything else
+    # means nothing leaves this machine until the run has settled on what it
+    # thinks. One invocation for both destinations: giveback.py only refuses
+    # --submit when no destination is named.
+    if args.giveback:
+        phases.append(("serial", [stage(
+            "giveback", *[f"--{w}" for w in sorted(set(args.giveback))],
+            "--submit")]))
 
     # --from: drop every phase before the one containing that stage.
     if args.start_at:

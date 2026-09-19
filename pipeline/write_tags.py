@@ -1289,13 +1289,31 @@ def main():
     # renamed by a better identification -- so output/_all silently grew a second
     # copy of 59 songs the moment the re-downloads won their groups. Nothing
     # here is irreplaceable: everything in out/ is derived from the sources.
+    # Both of these turn off an edit to the bytes, and both are off here and
+    # on in the web app's panel: the CLI keeps the behaviour it has always had,
+    # and a UI that offers to change your audio starts from not changing it.
+    # Withholds every ReplayGain and LUFS tag, and removes any the source
+    # carried. Unlike the two below it this is not an edit to the bytes, but it
+    # is the one loudness switch a player can be wrong about: a file with a
+    # gain a player misreads is quieter than the rest of the library for no
+    # visible reason.
+    ap.add_argument("--no-loudness", action="store_true",
+                    help="write no ReplayGain or LUFS tags. Any the source "
+                         "carried are still removed")
+    ap.add_argument("--no-trim", action="store_true",
+                    help="copy every file whole, however much measured silence "
+                         "sits at either end")
+    ap.add_argument("--no-cut-intros", action="store_true",
+                    help="leave label bumpers in place, including the ones "
+                         "confirmed by ear in review")
     ap.add_argument("--prune", action="store_true",
                     help="delete output files this run did not write, i.e. "
                          "leftovers from an earlier build")
     ap.add_argument("--name-template", default="{artist} - {title}",
                     help="placeholders: {artist} {title} {album} {year} {bpm} "
-                         "{camelot} {key} {quality} {lang}. "
-                         'e.g. "{bpm} - {artist} - {title}"')
+                         "{camelot} {key} {quality} {lang} {source}. "
+                         'e.g. "{bpm} - {artist} - {title}", or "{source}" to '
+                         "keep the name the file already had")
     # Rebuild a subset into a scratch output, so a change can be verified
     # against a sample without touching the real library or waiting for 1700
     # files. The filter is applied late, after album gain, identity
@@ -1317,6 +1335,22 @@ def main():
     rows = json.load(open(REVIEW))
     analysis = {v["path"]: v for v in json.load(open(ANALYSIS)).values()
                 if v.get("path")}
+    if args.no_loudness:
+        # One place, and it is upstream of everything: both carriers gate their
+        # ReplayGain on `loudness_lufs`, and the album pool below gates on it
+        # too, so removing it here withdraws the track gain, the album gain and
+        # the album peak together. Filtering at the write sites instead would
+        # be three edits that have to agree, in the stage where the MP4 path
+        # has already silently written fewer tags than the MP3 path once.
+        #
+        # The file ends with no ReplayGain at all rather than with the source's:
+        # stripping a foreign gain is deliberately outside the loudness test in
+        # both carriers, so it still happens. That is the point of the switch.
+        # Leaving somebody else's gain in place while withholding ours would be
+        # two normalisation schemes in one file, minus the one we measured.
+        for v in analysis.values():
+            v.pop("loudness_lufs", None)
+            v.pop("true_peak", None)
 
     # One copy of each song in the output, and it is the better copy. dedupe
     # clusters by fingerprint and picks the winner on measured spectral cutoff,
@@ -1419,13 +1453,19 @@ def main():
     canon = json.load(open(CANON)).get("mapping", {}) \
         if os.path.exists(CANON) else {}
     art_index = json.load(open(ART_INDEX)) if os.path.exists(ART_INDEX) else {}
-    sil = json.load(open(SILENCE)) if os.path.exists(SILENCE) else {}
+    # Emptied rather than zeroed further down, because `silence.cut_for` is
+    # documented as the one place the trim decision is read and both ends go
+    # through it. A file with no record copies whole, so an empty cache is
+    # already spelled "trim nothing" and --no-trim needs no second rule.
+    sil = ({} if args.no_trim else
+           json.load(open(SILENCE)) if os.path.exists(SILENCE) else {})
     align = json.load(open(ALIGN)) if os.path.exists(ALIGN) else {}
     yt_links = json.load(open(YT_LINKS)) if os.path.exists(YT_LINKS) else {}
     # Label bumpers you confirmed by ear. Empty until intros.py has measured
     # and you have answered, which is the whole safety property: eight NCS
     # tracks share an opening beat and none of them has an intro.
-    intro_cuts = intros.cuts([r["path"] for r in rows])
+    intro_cuts = ({} if args.no_cut_intros
+                  else intros.cuts([r["path"] for r in rows]))
     if intro_cuts:
         print(f"  cutting a confirmed intro from {len(intro_cuts)} files")
 
@@ -1587,6 +1627,12 @@ def main():
                 "camelot": a.get("camelot") or "", "key": a.get("key") or "",
                 "quality": a.get("quality_grade") or "",
                 "lang": (v.get("language") or ""),
+                # The name the file already had, extension dropped, so
+                # --name-template "{source}" means "do not rename anything".
+                # A placeholder and not a --no-rename flag: renaming is one
+                # decision with one switch, and a flag beside a template that
+                # overrides it is the kind of pair that ends up disagreeing.
+                "source": os.path.splitext(os.path.basename(src))[0],
             }
             try:
                 stem = args.name_template.format(**fields)

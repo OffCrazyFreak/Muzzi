@@ -162,6 +162,35 @@ run.py DIR --skip verify_lyrics   # verify_lyrics is the slowest stage
 run.py DIR -j 8
 ```
 
+Some of what `write_tags` does is reachable from here too. Every one of these
+is an opt-out, so a plain run does what it always did:
+
+```bash
+run.py DIR --no-trim              # copy every file whole
+run.py DIR --no-cut-intros        # leave label bumpers in, confirmed or not
+run.py DIR --keep-duplicates      # every copy of a song, not the better one
+run.py DIR --no-loudness          # no ReplayGain or LUFS tags at all
+run.py DIR --no-bpm-in-filename   # the tag stays, the [144 BPM] goes
+run.py DIR --name-template "{source}"   # do not rename anything
+run.py DIR --no-lrc --flat --no-prune
+```
+
+`--no-loudness` writes none and still removes any the source carried, so the
+file ends with no ReplayGain rather than somebody else's. `--no-trim` moves a
+file onto the straight-copy path instead of the ffmpeg one, so it also keeps a
+few container fields of its own that a trimmed copy loses (`DESCRIPTION` and
+`TRACKTOTAL` on the m4a measured here).
+
+```bash
+run.py DIR --giveback lrclib      # publish the timed sheets nobody had
+run.py DIR --giveback acoustid lrclib
+```
+
+The only thing here that sends data anywhere, so it runs when it is named and
+never otherwise. Auto-accepted rows only: a row still in review is one this
+pipeline could not settle, and publishing a guess is somebody else's bad data.
+AcoustID needs your own `acoustid_user_key`, not the application key.
+
 Every stage is idempotent -- it reads its own cache and does only what's
 missing. Interrupting and re-running costs nothing, which is also how you add
 music later: point it at the new folder and it processes only what's new.
@@ -246,7 +275,7 @@ Then `verify` reads the output back and reports what still needs you.
 
 ```
 1.  fingerprint
-2.  tagseed
+2.  tagseed -> intros
 3.  identify -> textsearch          ║  analyze -> silence -> dedupe
 4.  review
 5.  from_filename -> review
@@ -256,6 +285,7 @@ Then `verify` reads the output back and reports what still needs you.
 9.  review
 10. artist_names -> origin -> lastfm_tags -> dedupe_names -> yt_links
 11. write_tags -> export -> verify
+12. giveback                        (only with --giveback)
 ```
 
 The `║` pairs are run concurrently: one chain is network-bound and the other is
@@ -442,6 +472,79 @@ rather than a freeform one almost nothing reads.
 The bar is high on purpose: a wrong artist is worse than a missing one.
 
 ---
+
+## The web app
+
+A browser front end for the same pipeline, under `web/`. It is a second view of
+the review queue, not a replacement for anything: the queue it shows is built
+by the same `review.py` functions that write the ODS files, so the two cannot
+disagree, and answers go into `hints.tsv` in the grammar `parse_hint` already
+accepts.
+
+```bash
+python3 -m venv web/backend/.venv
+./web/backend/.venv/bin/pip install -r web/backend/requirements.txt
+cd web/frontend && pnpm install && cd ../..
+
+./web/run-dev.sh          # backend on :8765, frontend on :3000
+```
+
+What it adds over the spreadsheets:
+
+- **The whole queue and the whole track, at once.** One split view rather than
+  a list you leave to see a detail. Any track is one click, `j` and `k` move,
+  the number keys answer, and `ctrl K` jumps straight to a track by name.
+  Answering advances to the next row.
+- **You can see the audio.** A waveform, so the boundary in `intro=7.5` is
+  something you point at rather than time by ear. That queue is the largest
+  one here: 106 rows against 30 for everything else combined.
+- **You can see what each source said.** Every value in `cache/evidence.db`
+  for artist, title, album and year, grouped by the value rather than by the
+  source, contested fields first. One row means they agreed.
+- **Bulk answers, and one undo.** Almost every answer ever given here is a
+  bare `y`. A bulk confirm is one batch and therefore one undo.
+- **It reads your hint back before saving it.** `redownload` says "read as
+  refetch", not "read as note". Issue #63 shipped 28 tracks as
+  `Adele - redownload` because nothing said so at the time.
+- **The auto-accept bar, with the cost of moving it.** A histogram of every
+  confidence in the library with the bar drawn across it. Measured here, 1653
+  of 1723 tracks sit above 0.95, so the only move that changes anything is
+  between 0.90 and 0.95.
+
+Two processes, because they need two interpreters: the backend imports
+`review.py`, which reaches beets, so it runs a worker under the pipeline's own
+venv while the web process carries only fastapi. Point
+`MUZZI_PIPELINE_PYTHON` at that interpreter if it is not at `.venv/bin/python`.
+
+Types come from the backend. Pydantic models in `web/backend/app/schemas/` are
+published as OpenAPI, and `pnpm generate:api` turns that into TypeScript types
+and Zod schemas; every response is parsed rather than cast.
+
+Answers are written to `cache/app.db` as an append-only log and merged into
+`hints.tsv`, which stays the record. Undo writes back only the rows the undone
+batch touched, so taking back three answers changes three lines and nothing
+else.
+
+**The spreadsheets stop being an input.** `load_hints` normally folds
+`review/*.ods` in last, so a sheet beats `hints.tsv`, which is right when the
+sheet is how you answered and wrong once the browser is. The web app passes
+`sheets=False` everywhere and runs `run.py --no-sheets`, so with the GUI in use
+nothing writes or reads `review/`. A plain CLI run is unchanged and still gets
+its sheets; pass `--no-sheets` there too if you have stopped using them.
+
+The landing page at `/` is static and server-rendered. `/review` is
+`Disallow`ed in `robots.txt`, because it lists real filenames.
+
+Eighteen of the twenty-one option switches drive a real `run.py` flag. The
+three that do not are shown disabled with the reason, which is worth reading
+for two of them: turning off the identity tags or the measured ones would mean
+skipping a write, and `write_tags` writes those frames when it knows the fact
+and deletes them when it does not. Skipping would leave whatever the download
+claimed, so the switch would keep a wrong artist rather than write no artist.
+Transcription is the third, and Whisper mode B has not landed.
+
+**Not built yet.** Pasting a link or dropping files starts nothing: the intake
+says so rather than pretending. A folder path on this machine runs today.
 
 ## Hand-maintained config
 

@@ -1,0 +1,172 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant light (&:is(.light *));
+
+/* Dark first, and not neutral black.
+ *
+ * The ground is a deep indigo slate, which is where a spectrogram sits before
+ * any energy arrives: this tool's central measurement is the spectral cutoff,
+ * so the surface it draws on is the one its own instrument draws on. Surfaces
+ * are layered rather than separated by hairlines on flat black, because the
+ * review screen stacks a card inside a queue inside a page and hairlines alone
+ * stop telling you which is which.
+ *
+ * Colour is functional here, never decorative. Four hues, each meaning one
+ * thing, and nothing else is coloured:
+ *
+ *   --measured  produced by the waveform. Cannot be wrong about which file it
+ *               describes, which is why BPM, key and cutoff are never the same
+ *               colour as a name some catalogue claimed.
+ *   --claimed   asserted by a tag or a filename. A hint, never truth.
+ *   --agree     the reading independent families converged on.
+ *   --dissent   a reading that lost, kept visible, because hiding it is the
+ *               habit the evidence store exists to break.
+ */
+
+:root {
+  --radius: 0.5rem;
+
+  --background: oklch(0.168 0.019 268);
+  --foreground: oklch(0.94 0.008 265);
+  --card: oklch(0.208 0.021 267);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.228 0.023 267);
+  --popover-foreground: var(--foreground);
+
+  --primary: oklch(0.74 0.11 262);
+  --primary-foreground: oklch(0.17 0.02 268);
+  --secondary: oklch(0.262 0.023 266);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.252 0.021 266);
+  --muted-foreground: oklch(0.695 0.019 266);
+  --accent: oklch(0.292 0.028 264);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.63 0.17 22);
+  --destructive-foreground: oklch(0.17 0.02 268);
+
+  --border: oklch(0.302 0.022 266);
+  --input: oklch(0.322 0.024 266);
+  --ring: oklch(0.74 0.11 262);
+
+  --measured: oklch(0.79 0.115 197);
+  --measured-soft: oklch(0.285 0.045 200);
+  --claimed: oklch(0.66 0.016 266);
+  --claimed-soft: oklch(0.256 0.014 266);
+  --agree: oklch(0.79 0.135 152);
+  --agree-soft: oklch(0.283 0.052 155);
+  --dissent: oklch(0.79 0.13 62);
+  --dissent-soft: oklch(0.295 0.055 58);
+}
+
+/* Kept in step with the dark set rather than dropped, because a printout and
+ * a bright room are both real, and a token that only exists in one theme is a
+ * token that breaks the other the first time somebody uses it. */
+.light {
+  --background: oklch(0.993 0.002 265);
+  --foreground: oklch(0.215 0.018 267);
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+
+  --primary: oklch(0.48 0.13 262);
+  --primary-foreground: oklch(0.99 0.002 265);
+  --secondary: oklch(0.963 0.005 265);
+  --secondary-foreground: oklch(0.28 0.016 267);
+  --muted: oklch(0.963 0.005 265);
+  --muted-foreground: oklch(0.518 0.017 266);
+  --accent: oklch(0.952 0.01 264);
+  --accent-foreground: oklch(0.28 0.016 267);
+  --destructive: oklch(0.55 0.19 25);
+  --destructive-foreground: oklch(0.99 0.002 265);
+
+  --border: oklch(0.912 0.007 265);
+  --input: oklch(0.912 0.007 265);
+  --ring: oklch(0.48 0.13 262);
+
+  --measured: oklch(0.48 0.1 197);
+  --measured-soft: oklch(0.952 0.028 197);
+  --claimed: oklch(0.53 0.016 266);
+  --claimed-soft: oklch(0.961 0.005 266);
+  --agree: oklch(0.47 0.115 152);
+  --agree-soft: oklch(0.951 0.038 152);
+  --dissent: oklch(0.53 0.14 52);
+  --dissent-soft: oklch(0.957 0.043 62);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-measured: var(--measured);
+  --color-measured-soft: var(--measured-soft);
+  --color-claimed: var(--claimed);
+  --color-claimed-soft: var(--claimed-soft);
+  --color-agree: var(--agree);
+  --color-agree-soft: var(--agree-soft);
+  --color-dissent: var(--dissent);
+  --color-dissent-soft: var(--dissent-soft);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    /* One faint wash from the top left, the shape of a spectrogram's low end.
+     * Fixed so it does not travel with a long review queue. */
+    background-image: radial-gradient(
+      ellipse 80rem 40rem at 15% -10%,
+      oklch(0.28 0.05 265 / 0.55),
+      transparent 60%
+    );
+    background-attachment: fixed;
+  }
+
+  /* Every measured value is compared down a column: 0.854 against 0.36, 5.07s
+   * against 5.6s. Proportional figures make that a reading task rather than a
+   * glance, so numerals are tabular wherever they carry meaning. */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+    font-family: var(--font-mono);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

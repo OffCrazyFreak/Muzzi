@@ -48,3 +48,32 @@ jobs:
             *) echo "::error::dash check could not run (git grep exit $rc)"
                exit 1 ;;
           esac
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 11.22.0
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: web/frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # typegen first: the route types it writes are what tsc checks the
+      # page props against, so without it the typecheck passes on types that
+      # do not exist yet.
+      - run: pnpm exec next typegen
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm exec eslint src
+      - run: pnpm exec prettier --check src
+      # The build is the only check that exercises server rendering, which is
+      # where the landing page's SEO value actually comes from.
+      - run: pnpm run build

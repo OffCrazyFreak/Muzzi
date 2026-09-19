@@ -1,0 +1,7 @@
+# pnpm refuses to run a dependency's install scripts unless it is named here.
+# Both of these are build-time only: sharp compiles the image pipeline Next
+# optimises images with, and unrs-resolver is the native module resolver
+# eslint loads. Nothing else in this tree may run a script on install.
+allowBuilds:
+  sharp: true
+  unrs-resolver: true

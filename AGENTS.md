@@ -5,6 +5,12 @@ portable metadata written inside the files. Python, local-first, no server and
 no library database. `CLAUDE.md` imports this file, so Claude Code and Codex
 read the same instructions.
 
+`web/` is a browser front end for the same pipeline. The pipeline itself is
+unchanged by it: still local-first, still no library database, still driven by
+`run.py`. The web app is a separate process that spawns `run.py` and reads its
+caches, and it owns one SQLite file of its own (`cache/app.db`) for jobs and
+the answer log. See the **Web app** section below.
+
 Public repository under AGPL-3.0: the code is published, the library it
 describes is not. See `README.md` for how to run it, `PLAN.md` for the
 reasoning, `CONTRIBUTING.md` for the contributor-facing version of these rules.
@@ -173,6 +179,136 @@ and say which entries applied:
   `write_tags` reports leftovers and `--prune` exists. A one-way door is a bug.
 - **The review queue.** A new field that a human must confirm needs a column in
   `review/`, a way to answer it, and a line in `hints.tsv`, or it is unusable.
+
+## Web app
+
+`web/frontend` is Next.js, `web/backend` is FastAPI. Two processes because they
+need two interpreters: the backend imports `review.py`, which reaches beets, so
+it runs a worker under the pipeline's venv while the web process itself carries
+only fastapi. `MUZZI_PIPELINE_PYTHON` points at that interpreter.
+
+### Rules that are not negotiable here
+
+- **The pipeline is never imported into the web process.** It is spawned, the
+  way the CLI spawns it, so Essentia keeps its own interpreter and a stage that
+  segfaults cannot take the server with it.
+- **Never reimplement a pipeline decision in TypeScript.** The queue comes from
+  `review.sheet_groups`, the evidence links from `links.dossier`, the hint
+  reading from `review.parse_hint`. A second copy of any of those drifts the
+  first time somebody adds a verb.
+- **`hints.tsv` is projected, never appended to by hand.** Answers are written
+  to `cache/app.db` and the current state is projected onto `hints.tsv` through
+  `review.save_hints`. That is what makes undo possible and what keeps the
+  format whatever `review.py` says it is.
+- **Seed before you project.** On first boot the answer log is seeded from
+  `hints.tsv`. Without that, the first projection writes an empty file over
+  every answer ever given.
+- **Never rebuild `hints.tsv` from the answer log.** Undo writes back only the
+  rows the undone batch touched. The log is seeded once and the file goes on
+  being written by `review` runs, so a whole-file rebuild reverts rows to
+  whatever the seed captured: measured, it put back a months-old `redownload`
+  over a link.
+- **The spreadsheets are not an input once the GUI is.** `load_hints` folds
+  `review/*.ods` in last, so a sheet on disk beats `hints.tsv`. That is right
+  when the sheet is how you answered and wrong when the browser is. Everything
+  in `web/` passes `sheets=False`, and `run.py --no-sheets` (which the job
+  runner always sets) stops them being written at all. A plain CLI run still
+  gets its sheets.
+- **`--skip` stops a stage running; it does not unwrite what that stage already
+  found.** Every stage is cache-backed and `write_tags` reads the caches, so a
+  toggle that skips `lyrics_fetch` still embeds the sheets already in
+  `cache/lyrics.json`. That is why a switch is only wired to `--skip` when
+  "stop looking this up" is what its label promises; anything that has to
+  change the output is wired to a run.py flag instead.
+- **A switch that cannot honestly do what its label says is marked
+  unsupported** in `services/options.py`, and rendered disabled with the
+  reason. Three are, and two of those look easy: turning off the identity tags
+  or the measured ones would mean skipping a write, and `write_tags` writes
+  those frames when it knows the fact and deletes them when it does not, on
+  purpose. Skipping the write would ship whatever the download claimed rather
+  than nothing, and a blank field beats a wrong one only when the field is
+  actually blank.
+- **`services/options.py` declares, `services/argv.py` translates.** The table
+  is an inventory and the translation is the half that can be wrong where
+  nobody sees it, so they are separate files. A toggle mapped to a flag run.py
+  does not have kills the run at argparse; a toggle silently dropped produces a
+  run that ignores you. Both the dry-run plan and the real start call
+  `argv.for_run`, so the plan is a plan rather than an estimate.
+- **Sources stay read-only.** `routers/tracks.py` serves audio from an
+  allowlist built out of `review.json` and opens nothing for writing.
+- **Never return a secret.** `GET /api/settings/keys` reports `set` or `unset`
+  per key and never a value. The response model is the guarantee.
+
+### Types come from the backend
+
+Pydantic models in `web/backend/app/schemas/` are the source of truth. FastAPI
+publishes them as OpenAPI and `pnpm generate:api` turns that into TypeScript
+types and Zod schemas under `src/lib/api/generated/`, which is never
+hand-edited. Every response is parsed with the generated Zod, not cast: the
+types check what this code believes, the parse checks what the backend sent.
+
+Everything else in `lib/api/` is written by hand, because query keys, services
+and hooks are decisions rather than shapes.
+
+### Conventions
+
+- No `any`. Define the real type, or take `unknown` and narrow it.
+- `I`-prefixed Props interfaces, in the component's own file. One component per
+  file, default export. Hooks are named exports.
+- `function name() {}`, not `const name = () => {}`, except inline callbacks.
+- `import { useState } from "react"`, never `React.useState`.
+- `components/ui/` is shadcn output. Ours live in `components/custom/`.
+- Roughly 50 to 150 lines a file. Prefer one more file over one long one, and
+  split by concern rather than to hit a number.
+- Look in `utils/`, `hooks/` and the feature folder before writing a helper.
+- Feature code lives in the feature folder under `src/app/<feature>/` with its
+  own `components/`, `hooks/`, `utils/`, `typings/`. Shared code lives in
+  `lib/`, `utils/`, `hooks/`, `constants/`, `typings/`.
+- TanStack Query hooks sit next to their service in `lib/api/<domain>/` as
+  `keys.ts`, `queries.ts`, `hooks.ts`. Feature composition hooks go in the
+  feature's own `hooks/`.
+- kebab-case filenames throughout.
+- Comment the non-obvious decision, never the code. Every measured number that
+  justifies a choice belongs in the comment that makes it.
+
+### Libraries, and why each one is here
+
+Match Disscount unless there is a reason not to. Present: Next 16, React 19,
+Tailwind 4 (CSS-first, no config file), shadcn/ui, TanStack Query, TanStack
+Virtual, react-hook-form with `@hookform/resolvers`, Zod, axios, sonner,
+lucide, cmdk, vaul, motion, recharts, wavesurfer.js.
+
+Deliberately absent: `better-auth`, `drizzle-orm`, `pg`, `kysely` (v3, when
+there are accounts), `serwist` (offline means nothing for a localhost tool),
+`@sentry/nextjs` (the landing page promises nothing leaves your machine),
+`@openapitools/openapi-generator-cli` (needs a JVM and FastAPI's own docs
+recommend Hey API instead).
+
+### The design
+
+Dark first, and not neutral black. Colour is functional, never decorative, and
+four hues each mean exactly one thing: `measured` (the waveform produced it, so
+it cannot be wrong about which file it describes), `claimed` (a tag asserted
+it), `agree`, `dissent`. Numbers that get compared down a column are tabular
+and monospaced. IBM Plex Sans and Mono.
+
+### Flow
+
+Two clicks to anything. The review screen is one persistent split view, not a
+card mode and a table mode: the whole queue stays on the left and the whole
+track is on the right, so picking any track is one click. Answering advances to
+the next row. `j`/`k` and the arrows move, number keys answer, `ctrl K` opens a
+palette that jumps straight to any track.
+
+### Verifying
+
+`pnpm exec tsc --noEmit`, `pnpm exec eslint src`, `pnpm exec prettier --check
+src`, `pnpm build` for the frontend. `ruff check .` for the backend. None of
+those prove behaviour: count artifacts. Say which commands you ran and which
+you did not.
+
+Never point the web app at the main checkout. Copy `cache/review.json`,
+`cache/evidence.db` and `hints.tsv` into your worktree and work on the copy.
 
 ## Verifying
 

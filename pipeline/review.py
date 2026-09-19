@@ -146,7 +146,7 @@ def _hints_from_ods(path, column="hint"):
     return out
 
 
-def load_hints():
+def load_hints(sheets=True):
     """filename -> hint string. The review queue is itself a valid hints file.
 
     Accepts tab, comma or semicolon separation, and .csv/.tsv/.txt alike.
@@ -154,6 +154,13 @@ def load_hints():
     delimiter comes out depends on the export dialog and the locale (a Croatian
     locale defaults to semicolons). Sniffing the delimiter means whatever gets
     saved just works, instead of silently loading zero hints.
+
+    `sheets=False` reads only hints.tsv and the legacy queues, not `review/`.
+    The web app passes it, because when the browser is the place answers are
+    given, a spreadsheet left on disk is stale input rather than a newer
+    answer: measured, answering three intro rows through the UI rewrote a
+    fourth, unrelated row from a sheet that still said `redownload`. A stage
+    run that reconciles the sheets is a different thing and still does.
     """
     hints = {}
     seen = set()
@@ -169,7 +176,7 @@ def load_hints():
         candidates.append(os.path.splitext(base)[0] + ".ods")
     # The numbered sheets, plus anything you saved beside them under another
     # name. Read last so a fresh answer beats a stale one from the old layout.
-    if os.path.isdir(REVIEW_DIR):
+    if sheets and os.path.isdir(REVIEW_DIR):
         candidates += sorted(
             os.path.join(REVIEW_DIR, n) for n in os.listdir(REVIEW_DIR)
             if n.lower().endswith((".ods", ".tsv", ".csv", ".txt")))
@@ -1100,6 +1107,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--auto-thresh", type=float, default=0.90)
     ap.add_argument("--review-thresh", type=float, default=0.55)
+    # The spreadsheets are a way of asking, not the record: every answer they
+    # carry is already in hints.tsv by the time they are rebuilt. When the
+    # browser is the place answers are given they stop being a way of asking
+    # and become stale input, because load_hints reads them back and a sheet
+    # left on disk then overrides a newer answer. Measured: answering three
+    # intro rows through the web app rewrote a fourth, unrelated row from a
+    # sheet that still said `redownload`.
+    ap.add_argument("--no-sheets", action="store_true",
+                    help="do not write or read review/*.ods; hints.tsv is the "
+                         "only answer source. Use when a UI is the input")
     args = ap.parse_args()
 
     if not os.path.exists(IDENT):
@@ -1110,7 +1127,7 @@ def main():
         for v in json.load(open(ANALYSIS)).values():
             if v.get("path"):
                 analysis[v["path"]] = v
-    hints = load_hints()
+    hints = load_hints(sheets=not args.no_sheets)
     adopt_orphan_hints(hints, [e["name"] for e in ident.values() if e.get("name")])
     # Resolved YouTube-URL hints, produced by hints_resolve.py. Absent until
     # that has been run, in which case a URL hint just parks the row.
@@ -1473,7 +1490,10 @@ def main():
     # an hour anywhere else in it.
     write(QUEUE, verify)
     write(UNKNOWN_QUEUE, unknown, with_proposal=False)
-    publish_sheets(sheet_groups(rows), hints)
+    if args.no_sheets:
+        print("  --no-sheets: review/ left alone, hints.tsv is the record")
+    else:
+        publish_sheets(sheet_groups(rows), hints)
 
     from collections import Counter
     tiers = Counter(r["tier"] for r in rows)
