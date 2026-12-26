@@ -17,9 +17,6 @@ reasoning, `CONTRIBUTING.md` for the contributor-facing version of these rules.
 - **Never decide alone on anything irreversible.** Which copy of a song to
   keep, what counts as the same artist, anything that deletes. Ask, and wait
   for the answer.
-- **"Report back" means report back.** When I ask you to investigate, present
-  what you found and stop there. Any other task, run to the end.
-- **Do the work yourself.** No subagents unless asked for them.
 
 ## Target players
 
@@ -227,22 +224,10 @@ to commits, and name the issues a commit or PR closes.
   ones, and say plainly why you are dismissing the rest. Stay quiet when there
   is nothing new. Stop when the bots are green on the latest commit.
 
-## How I want you to work
+## Documentation
 
-- Deliver what was asked, at the scope asked, and finish the whole task before
-  handing back. If a better approach exists, say so in a sentence and carry on
-  with the task as asked rather than quietly widening or narrowing it.
-- Explain what you changed and why at the end. The why is the point.
-- Keep the README current in the same change that alters behaviour, not
-  afterwards.
-- Clean up after yourself in the same session: scratch scripts, old
-  spreadsheets, stale caches.
-- Match a document's length to what it needs. No filler sections, no redundant
-  summaries.
-- Never use em dashes or en dashes, anywhere: chat, code comments, docs, commit
-  messages, PR text. Use a comma, a colon, parentheses, or rewrite the line.
-  CI enforces this for Markdown; the rest is on you.
-- Markdown here is hard-wrapped at 79 columns. Match it, do not reflow a file
-  you are editing.
-- Estimates here have only ever moved one way. Give a range, not a number, and
-  revise it before being asked.
+- Update the README alongside behaviour changes.
+- Clean up scratch scripts, spreadsheets and caches created for the task.
+- Avoid em and en dashes in code comments, docs, commits and PRs.
+  CI checks Markdown.
+- Match the 79-column Markdown wrapping without reflowing unrelated text.
